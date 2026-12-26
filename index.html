@@ -201,6 +201,39 @@
     </div>
   </aside>
 
+  <!-- 牌面高清放大查看器 (Lightbox) -->
+  <div id="cardLightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="牌面放大预览">
+    <div class="lightbox-backdrop" id="lightboxBackdrop"></div>
+    <div class="lightbox-dialog">
+      <div class="lightbox-topbar">
+        <div class="lightbox-caption">
+          <span id="lightboxPos" class="lightbox-pos">过去</span>
+          <span id="lightboxTitle" class="lightbox-title">星币王牌</span>
+          <span id="lightboxOrient" class="orientation-pill upright">正位</span>
+        </div>
+        <button id="btnCloseLightbox" class="icon-btn icon-only lightbox-close" aria-label="关闭放大预览">×</button>
+      </div>
+
+      <div class="lightbox-stage" id="lightboxStage">
+        <button id="btnLightboxPrev" class="lightbox-nav prev" aria-label="上一张">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="lightbox-img-wrap">
+          <img id="lightboxImg" src="" alt="韦特塔罗牌面放大" draggable="false">
+        </div>
+        <button id="btnLightboxNext" class="lightbox-nav next" aria-label="下一张">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      </div>
+
+      <div class="lightbox-bottom">
+        <span id="lightboxSub" class="lightbox-sub">A · Ace of Pentacles</span>
+        <button id="btnToggleUprightView" class="lightbox-upright-btn hidden" type="button">临时正置看图</button>
+        <span id="lightboxCounter" class="lightbox-counter">1 / 3</span>
+      </div>
+    </div>
+  </div>
+
   <!-- 轻提示 Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

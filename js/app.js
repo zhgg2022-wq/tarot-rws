@@ -59,6 +59,8 @@
     activeRecordId: null,
     isViewingHistory: false,
     clearArmed: false,
+    lightboxIndex: -1,
+    lightboxTempUpright: false,
     history: []
   };
 
@@ -116,6 +118,20 @@
     historyList: document.getElementById('historyList'),
     historySubtitle: document.getElementById('historySubtitle'),
     btnClearHistory: document.getElementById('btnClearHistory'),
+
+    cardLightbox: document.getElementById('cardLightbox'),
+    lightboxBackdrop: document.getElementById('lightboxBackdrop'),
+    lightboxStage: document.getElementById('lightboxStage'),
+    lightboxPos: document.getElementById('lightboxPos'),
+    lightboxTitle: document.getElementById('lightboxTitle'),
+    lightboxOrient: document.getElementById('lightboxOrient'),
+    lightboxImg: document.getElementById('lightboxImg'),
+    lightboxSub: document.getElementById('lightboxSub'),
+    lightboxCounter: document.getElementById('lightboxCounter'),
+    btnCloseLightbox: document.getElementById('btnCloseLightbox'),
+    btnLightboxPrev: document.getElementById('btnLightboxPrev'),
+    btnLightboxNext: document.getElementById('btnLightboxNext'),
+    btnToggleUprightView: document.getElementById('btnToggleUprightView'),
 
     toast: document.getElementById('toast')
   };
@@ -469,8 +485,8 @@
         if (!item.revealed) {
           flipCard(idx);
         } else {
-          // Scroll to this card's interpretation below
-          scrollToInterpretation(idx);
+          // Open high-res zoomed card preview instead of jumping to interpretation
+          openLightbox(idx);
         }
       };
       frame.addEventListener('click', handler);
@@ -522,8 +538,8 @@
       el.readingSection.classList.toggle('hidden', revealedCount === 0);
     } else if (state.phase === 'revealed') {
       el.drawStatusText.textContent = state.isViewingHistory
-        ? '正在回看历史记录 · 点击牌面定位解读'
-        : '全部牌面已翻开 · 下滑查看解读';
+        ? '正在回看历史记录 · 点击牌面放大查看'
+        : '全部翻开 · 点牌放大 · 下滑看解读';
       el.controlsSetup.classList.add('hidden');
       el.controlsReveal.classList.add('hidden');
       el.btnFlipAll.classList.add('hidden');
@@ -727,7 +743,7 @@
 
       return `
         <article class="reading-card-item" id="reading-pos-${pos.index}">
-          <div class="reading-thumb ${reversed ? 'reversed' : ''}">
+          <div class="reading-thumb ${reversed ? 'reversed' : ''}" data-pos="${pos.index}" role="button" tabindex="0" aria-label="放大查看 ${escapeHtml(card.name)}">
             <img src="${card.img}" alt="${escapeHtml(card.name)} ${orientText}" loading="lazy">
           </div>
           <div class="reading-body">
@@ -749,6 +765,93 @@
         </article>
       `;
     }).join('');
+
+    // Clicking a reading thumbnail also opens the full-size card viewer
+    el.readingCardsList.querySelectorAll('.reading-thumb[data-pos]').forEach((thumb) => {
+      const idx = Number(thumb.dataset.pos);
+      thumb.addEventListener('click', () => openLightbox(idx));
+      thumb.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openLightbox(idx);
+        }
+      });
+    });
+  }
+
+  // ==================== Card Image Lightbox ====================
+  function getRevealedIndices() {
+    const out = [];
+    if (!state.currentSpread) return out;
+    state.currentSpread.positions.forEach((p) => {
+      const d = state.drawn[p.index];
+      if (d && d.revealed) out.push(p.index);
+    });
+    return out;
+  }
+
+  function openLightbox(posIndex) {
+    const item = state.drawn[posIndex];
+    if (!item || !item.revealed) return;
+    state.lightboxIndex = posIndex;
+    state.lightboxTempUpright = false;
+    updateLightboxUI();
+    el.cardLightbox.classList.remove('hidden');
+    document.body.classList.add('modal-open');
+  }
+
+  function closeLightbox() {
+    if (el.cardLightbox.classList.contains('hidden')) return;
+    el.cardLightbox.classList.add('hidden');
+    document.body.classList.remove('modal-open');
+    state.lightboxIndex = -1;
+    state.lightboxTempUpright = false;
+  }
+
+  function stepLightbox(delta) {
+    const list = getRevealedIndices();
+    if (list.length <= 1) return;
+    const cur = list.indexOf(state.lightboxIndex);
+    if (cur === -1) return;
+    const next = (cur + delta + list.length) % list.length;
+    state.lightboxIndex = list[next];
+    state.lightboxTempUpright = false;
+    updateLightboxUI();
+  }
+
+  function updateLightboxUI() {
+    const spread = state.currentSpread;
+    const idx = state.lightboxIndex;
+    const item = state.drawn[idx];
+    if (!spread || !item) return;
+
+    const pos = spread.positions[idx];
+    const { card, reversed } = item;
+    const orientText = reversed ? '逆位' : '正位';
+    const showReversedRotation = reversed && !state.lightboxTempUpright;
+
+    el.lightboxPos.textContent = pos ? `${idx + 1}. ${pos.label}` : '';
+    el.lightboxTitle.textContent = card.name;
+    el.lightboxOrient.textContent = orientText;
+    el.lightboxOrient.className = `orientation-pill ${reversed ? 'reversed' : 'upright'}`;
+    el.lightboxSub.textContent = `${card.numeral} · ${card.en}`;
+
+    el.lightboxImg.src = card.img;
+    el.lightboxImg.alt = `${card.name} ${orientText}`;
+    el.lightboxImg.classList.toggle('is-reversed', showReversedRotation);
+
+    el.btnToggleUprightView.classList.toggle('hidden', !reversed);
+    if (reversed) {
+      el.btnToggleUprightView.classList.toggle('active', state.lightboxTempUpright);
+      el.btnToggleUprightView.textContent = state.lightboxTempUpright ? '恢复逆位视角' : '临时正置看图';
+    }
+
+    const list = getRevealedIndices();
+    const posInList = list.indexOf(idx);
+    const hasMulti = list.length > 1;
+    el.btnLightboxPrev.classList.toggle('disabled', !hasMulti);
+    el.btnLightboxNext.classList.toggle('disabled', !hasMulti);
+    el.lightboxCounter.textContent = `${posInList + 1} / ${list.length}`;
   }
 
   function scrollToInterpretation(posIndex) {
@@ -1007,7 +1110,43 @@
       showToast('已清空全部本地记录');
     });
 
+    el.btnCloseLightbox.addEventListener('click', closeLightbox);
+    el.lightboxBackdrop.addEventListener('click', closeLightbox);
+    el.lightboxStage.addEventListener('click', (e) => {
+      if (e.target === el.lightboxStage) closeLightbox();
+    });
+    el.btnLightboxPrev.addEventListener('click', () => stepLightbox(-1));
+    el.btnLightboxNext.addEventListener('click', () => stepLightbox(1));
+    el.btnToggleUprightView.addEventListener('click', () => {
+      state.lightboxTempUpright = !state.lightboxTempUpright;
+      updateLightboxUI();
+    });
+
+    // Touch swipe left/right inside lightbox
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    el.lightboxStage.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        swipeStartX = e.touches[0].clientX;
+        swipeStartY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    el.lightboxStage.addEventListener('touchend', (e) => {
+      if (e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - swipeStartX;
+      const dy = e.changedTouches[0].clientY - swipeStartY;
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        stepLightbox(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+
     document.addEventListener('keydown', (e) => {
+      if (!el.cardLightbox.classList.contains('hidden')) {
+        if (e.key === 'Escape') closeLightbox();
+        else if (e.key === 'ArrowLeft') stepLightbox(-1);
+        else if (e.key === 'ArrowRight') stepLightbox(1);
+        return;
+      }
       if (e.key === 'Escape' && !el.historyDrawer.classList.contains('hidden')) {
         closeHistoryDrawer();
       }
