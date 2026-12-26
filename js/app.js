@@ -1,0 +1,1025 @@
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'tarot_rws_history_v1';
+  const MAX_HISTORY = 100;
+  const CARD_BACK = 'cards/Cover.jpg';
+
+  const DECK = window.TAROT_DECK || [];
+  const SPREADS = window.TAROT_SPREADS || [];
+
+  // ==================== Cryptographically Secure Randomness ====================
+  function secureRandomInt(max) {
+    if (max <= 1) return 0;
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      // Rejection sampling to guarantee zero modulo bias
+      const limit = Math.floor(0x100000000 / max) * max;
+      const buf = new Uint32Array(1);
+      let val;
+      do {
+        window.crypto.getRandomValues(buf);
+        val = buf[0];
+      } while (val >= limit);
+      return val % max;
+    }
+    return Math.floor(Math.random() * max);
+  }
+
+  function shuffleArray(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = secureRandomInt(i + 1);
+      const tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy;
+  }
+
+  function flipOrientation(allowReversed) {
+    if (!allowReversed) return false;
+    return secureRandomInt(2) === 1;
+  }
+
+  function genId() {
+    return `${Date.now().toString(36)}-${secureRandomInt(0xffffff).toString(36)}`;
+  }
+
+  // ==================== App State ====================
+  const state = {
+    view: 'spreads',          // 'spreads' | 'draw'
+    filter: 'all',
+    currentSpread: SPREADS[0] || null,
+    phase: 'idle',            // 'idle' | 'picking' | 'ready' | 'revealed'
+    shuffledDeck: [],
+    drawn: [],                // [{ card, reversed, revealed }]
+    pickedDeckIndices: new Set(),
+    question: '',
+    allowReversed: true,
+    activeRecordId: null,
+    isViewingHistory: false,
+    clearArmed: false,
+    history: []
+  };
+
+  // ==================== DOM Refs ====================
+  const el = {
+    viewSpreads: document.getElementById('viewSpreads'),
+    viewDraw: document.getElementById('viewDraw'),
+    btnBackHome: document.getElementById('btnBackHome'),
+    brandLogo: document.getElementById('brandLogo'),
+    headerSpreadTitle: document.getElementById('headerSpreadTitle'),
+    topSpreadName: document.getElementById('topSpreadName'),
+    topSpreadCount: document.getElementById('topSpreadCount'),
+    btnResetDraw: document.getElementById('btnResetDraw'),
+    btnOpenHistory: document.getElementById('btnOpenHistory'),
+    historyBadge: document.getElementById('historyBadge'),
+
+    filterTabs: Array.from(document.querySelectorAll('.filter-tab')),
+    spreadGrid: document.getElementById('spreadGrid'),
+
+    questionInput: document.getElementById('questionInput'),
+    btnClearQuestion: document.getElementById('btnClearQuestion'),
+    toggleReversed: document.getElementById('toggleReversed'),
+    sampleQuestions: document.getElementById('sampleQuestions'),
+
+    drawStatusText: document.getElementById('drawStatusText'),
+    drawProgressBadge: document.getElementById('drawProgressBadge'),
+    spreadCanvas: document.getElementById('spreadCanvas'),
+    controlsSetup: document.getElementById('controlsSetup'),
+    btnQuickDraw: document.getElementById('btnQuickDraw'),
+    btnManualMode: document.getElementById('btnManualMode'),
+    controlsReveal: document.getElementById('controlsReveal'),
+    btnFlipAll: document.getElementById('btnFlipAll'),
+    btnScrollReading: document.getElementById('btnScrollReading'),
+
+    manualDeckArea: document.getElementById('manualDeckArea'),
+    manualDeckHint: document.getElementById('manualDeckHint'),
+    btnCancelManual: document.getElementById('btnCancelManual'),
+    manualDeckRow: document.getElementById('manualDeckRow'),
+    scrollCue: document.getElementById('scrollCue'),
+
+    readingSection: document.getElementById('readingSection'),
+    readingSpreadTitle: document.getElementById('readingSpreadTitle'),
+    readingQuestionDisplay: document.getElementById('readingQuestionDisplay'),
+    readingSummaryStats: document.getElementById('readingSummaryStats'),
+    readingCardsList: document.getElementById('readingCardsList'),
+    readingNoteInput: document.getElementById('readingNoteInput'),
+    noteSavedHint: document.getElementById('noteSavedHint'),
+    btnSaveNote: document.getElementById('btnSaveNote'),
+    btnCopySummary: document.getElementById('btnCopySummary'),
+    btnDrawAgainBottom: document.getElementById('btnDrawAgainBottom'),
+
+    historyBackdrop: document.getElementById('historyBackdrop'),
+    historyDrawer: document.getElementById('historyDrawer'),
+    btnCloseHistory: document.getElementById('btnCloseHistory'),
+    historyList: document.getElementById('historyList'),
+    historySubtitle: document.getElementById('historySubtitle'),
+    btnClearHistory: document.getElementById('btnClearHistory'),
+
+    toast: document.getElementById('toast')
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.toast.classList.remove('show');
+    }, 2200);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[c]));
+  }
+
+  function formatTime(iso) {
+    try {
+      const d = new Date(iso);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function getCardById(id) {
+    return DECK.find((c) => c.id === id) || null;
+  }
+
+  function getSpreadById(id) {
+    return SPREADS.find((s) => s.id === id) || null;
+  }
+
+  // ==================== Local Storage History ====================
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      state.history = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      state.history = [];
+    }
+    updateHistoryBadge();
+  }
+
+  function persistHistory() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.history.slice(0, MAX_HISTORY)));
+    } catch {
+      showToast('浏览器存储空间不足，无法保存记录');
+    }
+    updateHistoryBadge();
+  }
+
+  function updateHistoryBadge() {
+    const n = state.history.length;
+    el.historyBadge.textContent = String(n);
+    el.historyBadge.classList.toggle('hidden', n === 0);
+  }
+
+  function saveCurrentReading() {
+    if (!state.currentSpread || state.drawn.length !== state.currentSpread.count) return;
+    if (!state.drawn.every((d) => d && d.revealed)) return;
+
+    const record = {
+      id: state.activeRecordId || genId(),
+      createdAt: new Date().toISOString(),
+      spreadId: state.currentSpread.id,
+      spreadName: state.currentSpread.name,
+      question: state.question.trim(),
+      allowReversed: state.allowReversed,
+      note: el.readingNoteInput.value.trim(),
+      cards: state.drawn.map((d, idx) => ({
+        posIndex: idx,
+        cardId: d.card.id,
+        cardName: d.card.name,
+        reversed: !!d.reversed
+      }))
+    };
+
+    const existingIdx = state.history.findIndex((r) => r.id === record.id);
+    if (existingIdx >= 0) {
+      record.createdAt = state.history[existingIdx].createdAt;
+      state.history[existingIdx] = record;
+    } else {
+      state.activeRecordId = record.id;
+      state.history.unshift(record);
+      if (state.history.length > MAX_HISTORY) {
+        state.history.length = MAX_HISTORY;
+      }
+      showToast('已自动保存到本地记录');
+    }
+    persistHistory();
+  }
+
+  function saveNoteOnly() {
+    if (!state.activeRecordId) {
+      saveCurrentReading();
+      return;
+    }
+    const idx = state.history.findIndex((r) => r.id === state.activeRecordId);
+    if (idx >= 0) {
+      state.history[idx].note = el.readingNoteInput.value.trim();
+      persistHistory();
+      el.noteSavedHint.textContent = '笔记已保存 ✓';
+      showToast('随记已保存到本地');
+      setTimeout(() => {
+        el.noteSavedHint.textContent = '自动同步到本地记录';
+      }, 2000);
+    }
+  }
+
+  // ==================== Spread Mini Previews ====================
+  function renderMiniPreview(layoutType) {
+    switch (layoutType) {
+      case 'single':
+        return `<div class="mini-slots"><span class="mini-slot"></span></div>`;
+      case 'row-3':
+        return `<div class="mini-slots"><span class="mini-slot"></span><span class="mini-slot"></span><span class="mini-slot"></span></div>`;
+      case 'triangle':
+        return `<div class="mini-triangle"><span class="mini-slot sm"></span><div class="mini-row"><span class="mini-slot sm"></span><span class="mini-slot sm"></span></div></div>`;
+      case 'v-five':
+        return `<div class="mini-v"><div class="mini-v-col"><span class="mini-slot xs"></span><span class="mini-slot xs"></span></div><span class="mini-slot xs"></span><div class="mini-v-col"><span class="mini-slot xs"></span><span class="mini-slot xs"></span></div></div>`;
+      case 'rel-six':
+        return `<div class="mini-triangle"><div class="mini-row"><span class="mini-slot xs"></span><span class="mini-slot xs"></span><span class="mini-slot xs"></span></div><div class="mini-row"><span class="mini-slot xs"></span><span class="mini-slot xs"></span><span class="mini-slot xs"></span></div></div>`;
+      case 'horseshoe-7':
+        return `<div class="mini-horseshoe">${[10, 4, 0, 0, 0, 4, 10].map((m) => `<span class="mini-slot xs" style="margin-bottom:${m}px"></span>`).join('')}</div>`;
+      case 'celtic-10':
+        return `<div class="mini-celtic">
+          <div class="mini-celtic-left">
+            <span class="mini-slot" style="left:23px;top:20px"></span>
+            <span class="mini-slot cross" style="left:23px;top:20px;opacity:0.9"></span>
+            <span class="mini-slot" style="left:23px;top:0"></span>
+            <span class="mini-slot" style="left:23px;top:40px"></span>
+            <span class="mini-slot" style="left:4px;top:20px"></span>
+            <span class="mini-slot" style="left:42px;top:20px"></span>
+          </div>
+          <div class="mini-celtic-staff">
+            <span class="mini-slot xs" style="height:12px;width:10px"></span>
+            <span class="mini-slot xs" style="height:12px;width:10px"></span>
+            <span class="mini-slot xs" style="height:12px;width:10px"></span>
+            <span class="mini-slot xs" style="height:12px;width:10px"></span>
+          </div>
+        </div>`;
+      default:
+        return `<div class="mini-slots"><span class="mini-slot"></span><span class="mini-slot"></span><span class="mini-slot"></span></div>`;
+    }
+  }
+
+  // ==================== View 1: Spread Selection ====================
+  function renderSpreadGrid() {
+    const items = state.filter === 'all'
+      ? SPREADS
+      : SPREADS.filter((s) => s.category === state.filter);
+
+    el.spreadGrid.innerHTML = items.map((s) => `
+      <button class="spread-card ${s.featured ? 'featured' : ''}" data-spread-id="${s.id}" type="button">
+        <div class="spread-card-top">
+          <span class="cat-pill ${s.category}">${escapeHtml(s.categoryLabel)}</span>
+          <span class="count-pill">${s.count} 张牌</span>
+        </div>
+        <div class="spread-preview">${renderMiniPreview(s.layoutType)}</div>
+        <h2 class="spread-card-title">${escapeHtml(s.name)}</h2>
+        <div class="spread-card-sub">${escapeHtml(s.subtitle)}</div>
+        <p class="spread-card-desc">${escapeHtml(s.description)}</p>
+        <div class="spread-card-foot">
+          <div class="tag-list">${s.tags.map((t) => `<span class="mini-tag">${escapeHtml(t)}</span>`).join('')}</div>
+          <span class="enter-arrow">进入抽牌 →</span>
+        </div>
+      </button>
+    `).join('');
+
+    el.spreadGrid.querySelectorAll('.spread-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const spread = getSpreadById(btn.dataset.spreadId);
+        if (spread) openSpread(spread);
+      });
+    });
+  }
+
+  function switchView(view) {
+    state.view = view;
+    const isDraw = view === 'draw';
+    el.viewSpreads.classList.toggle('active', !isDraw);
+    el.viewDraw.classList.toggle('active', isDraw);
+    el.btnBackHome.classList.toggle('hidden', !isDraw);
+    el.brandLogo.classList.toggle('hidden', isDraw);
+    el.headerSpreadTitle.classList.toggle('hidden', !isDraw);
+    el.btnResetDraw.classList.toggle('hidden', !isDraw);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  // ==================== View 2: Draw Stage ====================
+  function openSpread(spread, keepQuestion = false) {
+    state.currentSpread = spread;
+    state.isViewingHistory = false;
+    state.activeRecordId = null;
+    if (!keepQuestion) {
+      state.question = '';
+      el.questionInput.value = '';
+      el.btnClearQuestion.classList.add('hidden');
+    }
+    el.readingNoteInput.value = '';
+    el.topSpreadName.textContent = spread.name;
+    el.topSpreadCount.textContent = `${spread.count} 张 · ${spread.subtitle}`;
+    resetDrawState();
+    renderSampleQuestions();
+    switchView('draw');
+  }
+
+  function resetDrawState() {
+    state.phase = 'idle';
+    state.shuffledDeck = shuffleArray(DECK);
+    state.drawn = [];
+    state.pickedDeckIndices = new Set();
+    state.activeRecordId = null;
+    state.isViewingHistory = false;
+    el.readingNoteInput.value = '';
+    el.noteSavedHint.textContent = '自动同步到本地记录';
+    renderDrawUI();
+  }
+
+  function renderSampleQuestions() {
+    const samples = (state.currentSpread && state.currentSpread.sampleQuestions) || [];
+    const show = samples.length > 0 && state.phase === 'idle' && !state.question.trim();
+    el.sampleQuestions.classList.toggle('hidden', !show);
+    if (!show) return;
+    el.sampleQuestions.innerHTML = `<span style="font-size:12px;color:var(--text-soft)">示例：</span>` +
+      samples.map((q) => `<button type="button" class="sample-q-chip" data-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('');
+    el.sampleQuestions.querySelectorAll('.sample-q-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        state.question = chip.dataset.q;
+        el.questionInput.value = state.question;
+        el.btnClearQuestion.classList.remove('hidden');
+        el.sampleQuestions.classList.add('hidden');
+      });
+    });
+  }
+
+  function buildSlotHtml(pos) {
+    const drawnItem = state.drawn[pos.index];
+    const isTarget = state.phase === 'picking' && state.drawn.length === pos.index;
+
+    if (!drawnItem) {
+      return `
+        <div class="tarot-slot" data-pos="${pos.index}">
+          <span class="slot-label">${escapeHtml(pos.label)}</span>
+          <div class="card-frame empty ${isTarget ? 'active-target' : ''}">
+            <div class="empty-slot-num">
+              <span>${pos.index + 1}</span>
+              <small>${escapeHtml(pos.short)}</small>
+            </div>
+          </div>
+          <div class="slot-caption"></div>
+        </div>
+      `;
+    }
+
+    const { card, reversed, revealed } = drawnItem;
+    const orientText = reversed ? '逆位' : '正位';
+    const orientCls = reversed ? 'reversed' : 'upright';
+
+    return `
+      <div class="tarot-slot" data-pos="${pos.index}">
+        <span class="slot-label">${escapeHtml(pos.label)}</span>
+        <div class="card-frame ${revealed ? 'revealed' : ''}" data-pos="${pos.index}" role="button" tabindex="0" aria-label="${escapeHtml(pos.label)}：${revealed ? `${card.name} ${orientText}` : '未翻开，点击翻牌'}">
+          <div class="card-inner">
+            <div class="card-face card-back">
+              <img src="${CARD_BACK}" alt="塔罗牌背面" draggable="false">
+            </div>
+            <div class="card-face card-front ${reversed ? 'reversed' : ''}">
+              <img src="${card.img}" alt="${escapeHtml(card.name)} ${orientText}" loading="eager" draggable="false">
+            </div>
+          </div>
+        </div>
+        <div class="slot-caption">
+          ${revealed ? `
+            <span class="slot-card-name">${escapeHtml(card.name)}</span>
+            <span class="orientation-pill ${orientCls}">${orientText}</span>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSpreadCanvas() {
+    const spread = state.currentSpread;
+    if (!spread) return;
+    const p = spread.positions;
+    let html = '';
+
+    if (spread.layoutType === 'single') {
+      html = `<div class="layout-single">${buildSlotHtml(p[0])}</div>`;
+    } else if (spread.layoutType === 'row-3') {
+      html = `<div class="layout-row-3">${p.map(buildSlotHtml).join('')}</div>`;
+    } else if (spread.layoutType === 'triangle') {
+      html = `
+        <div class="layout-triangle">
+          <div class="tri-top">${buildSlotHtml(p[0])}</div>
+          <div class="tri-bottom">${buildSlotHtml(p[1])}${buildSlotHtml(p[2])}</div>
+        </div>`;
+    } else if (spread.layoutType === 'v-five') {
+      html = `
+        <div class="layout-v-five">
+          <div class="v-row top">${buildSlotHtml(p[3])}${buildSlotHtml(p[4])}</div>
+          <div class="v-row mid">${buildSlotHtml(p[1])}${buildSlotHtml(p[2])}</div>
+          <div class="v-row bot">${buildSlotHtml(p[0])}</div>
+        </div>`;
+    } else if (spread.layoutType === 'rel-six') {
+      html = `<div class="layout-rel-six">${p.map(buildSlotHtml).join('')}</div>`;
+    } else if (spread.layoutType === 'horseshoe-7') {
+      html = `<div class="layout-horseshoe">${p.map(buildSlotHtml).join('')}</div>`;
+    } else if (spread.layoutType === 'celtic-10') {
+      html = `
+        <div class="layout-celtic">
+          <div class="celtic-cross-group">
+            <div></div>${buildSlotHtml(p[2])}<div></div>
+            ${buildSlotHtml(p[4])}
+            <div class="celtic-center-stack">
+              ${buildSlotHtml(p[0])}
+              <div class="celtic-cross-overlay">${buildSlotHtml(p[1])}</div>
+            </div>
+            ${buildSlotHtml(p[5])}
+            <div></div>${buildSlotHtml(p[3])}<div></div>
+          </div>
+          <div class="celtic-staff-group">
+            ${buildSlotHtml(p[6])}${buildSlotHtml(p[7])}${buildSlotHtml(p[8])}${buildSlotHtml(p[9])}
+          </div>
+        </div>`;
+    } else {
+      html = `<div class="layout-row-3">${p.map(buildSlotHtml).join('')}</div>`;
+    }
+
+    el.spreadCanvas.innerHTML = html;
+
+    // Bind click/flip events
+    el.spreadCanvas.querySelectorAll('.card-frame[data-pos]').forEach((frame) => {
+      const handler = () => {
+        const idx = Number(frame.dataset.pos);
+        const item = state.drawn[idx];
+        if (!item) return;
+        if (!item.revealed) {
+          flipCard(idx);
+        } else {
+          // Scroll to this card's interpretation below
+          scrollToInterpretation(idx);
+        }
+      };
+      frame.addEventListener('click', handler);
+      frame.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handler();
+        }
+      });
+    });
+  }
+
+  function renderDrawUI() {
+    const spread = state.currentSpread;
+    if (!spread) return;
+    const total = spread.count;
+    const drawnCount = state.drawn.length;
+    const revealedCount = state.drawn.filter((d) => d && d.revealed).length;
+
+    el.drawProgressBadge.textContent =
+      state.phase === 'ready' || state.phase === 'revealed'
+        ? `已翻 ${revealedCount} / ${total}`
+        : `已抽 ${drawnCount} / ${total}`;
+
+    if (state.phase === 'idle') {
+      el.drawStatusText.textContent = '静心片刻，点击随机洗牌抽取，或从 78 张牌中亲自点选';
+      el.controlsSetup.classList.remove('hidden');
+      el.controlsReveal.classList.add('hidden');
+      el.manualDeckArea.classList.add('hidden');
+      el.scrollCue.classList.add('hidden');
+      el.readingSection.classList.add('hidden');
+    } else if (state.phase === 'picking') {
+      const remain = total - drawnCount;
+      el.drawStatusText.textContent = `请凭直觉依次点选，还需 ${remain} 张`;
+      el.manualDeckHint.innerHTML = `请凭直觉从 78 张牌中再选 <strong>${remain}</strong> 张`;
+      el.controlsSetup.classList.add('hidden');
+      el.controlsReveal.classList.add('hidden');
+      el.manualDeckArea.classList.remove('hidden');
+      el.scrollCue.classList.add('hidden');
+      el.readingSection.classList.add('hidden');
+    } else if (state.phase === 'ready') {
+      el.drawStatusText.textContent = '轻触任意牌面翻开，或点击「全部翻开」';
+      el.controlsSetup.classList.add('hidden');
+      el.controlsReveal.classList.remove('hidden');
+      el.btnFlipAll.classList.remove('hidden');
+      el.btnScrollReading.classList.toggle('hidden', revealedCount === 0);
+      el.manualDeckArea.classList.add('hidden');
+      el.scrollCue.classList.toggle('hidden', revealedCount === 0);
+      el.readingSection.classList.toggle('hidden', revealedCount === 0);
+    } else if (state.phase === 'revealed') {
+      el.drawStatusText.textContent = state.isViewingHistory
+        ? '正在回看历史记录 · 点击牌面定位解读'
+        : '全部牌面已翻开 · 下滑查看解读';
+      el.controlsSetup.classList.add('hidden');
+      el.controlsReveal.classList.add('hidden');
+      el.btnFlipAll.classList.add('hidden');
+      el.btnScrollReading.classList.add('hidden');
+      el.manualDeckArea.classList.add('hidden');
+      el.scrollCue.classList.remove('hidden');
+      el.readingSection.classList.remove('hidden');
+    }
+
+    renderSpreadCanvas();
+    renderSampleQuestions();
+    if (revealedCount > 0) {
+      renderReadingSection();
+    }
+  }
+
+  // ==================== Draw Actions ====================
+  function quickRandomDraw() {
+    const spread = state.currentSpread;
+    if (!spread) return;
+    state.question = el.questionInput.value.trim();
+    state.allowReversed = el.toggleReversed.checked;
+    state.isViewingHistory = false;
+    state.activeRecordId = null;
+    el.readingNoteInput.value = '';
+
+    // Cryptographically shuffle the full 78-card deck and take top N
+    state.shuffledDeck = shuffleArray(DECK);
+    state.drawn = state.shuffledDeck.slice(0, spread.count).map((card) => ({
+      card,
+      reversed: flipOrientation(state.allowReversed),
+      revealed: false
+    }));
+    state.phase = 'ready';
+    renderDrawUI();
+
+    // Subtle tactile shuffle pulse animation
+    el.spreadCanvas.querySelectorAll('.tarot-slot').forEach((slot, i) => {
+      setTimeout(() => {
+        slot.classList.add('is-shuffling');
+        setTimeout(() => slot.classList.remove('is-shuffling'), 500);
+      }, i * 65);
+    });
+  }
+
+  function startManualPick() {
+    const spread = state.currentSpread;
+    if (!spread) return;
+    state.question = el.questionInput.value.trim();
+    state.allowReversed = el.toggleReversed.checked;
+    state.isViewingHistory = false;
+    state.activeRecordId = null;
+    el.readingNoteInput.value = '';
+
+    state.shuffledDeck = shuffleArray(DECK);
+    state.drawn = [];
+    state.pickedDeckIndices = new Set();
+    state.phase = 'picking';
+
+    renderManualDeck();
+    renderDrawUI();
+  }
+
+  function renderManualDeck() {
+    el.manualDeckRow.innerHTML = state.shuffledDeck.map((_, idx) => `
+      <button type="button" class="pick-card" data-idx="${idx}" aria-label="第 ${idx + 1} 张牌">
+        <img src="${CARD_BACK}" alt="牌背" draggable="false">
+      </button>
+    `).join('');
+
+    el.manualDeckRow.querySelectorAll('.pick-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (state.phase !== 'picking') return;
+        const idx = Number(btn.dataset.idx);
+        if (state.pickedDeckIndices.has(idx)) return;
+        if (state.drawn.length >= state.currentSpread.count) return;
+
+        state.pickedDeckIndices.add(idx);
+        btn.classList.add('picked');
+        const card = state.shuffledDeck[idx];
+        state.drawn.push({
+          card,
+          reversed: flipOrientation(state.allowReversed),
+          revealed: false
+        });
+
+        if (state.drawn.length >= state.currentSpread.count) {
+          state.phase = 'ready';
+          showToast('选牌完成，点击翻开牌面');
+        }
+        renderDrawUI();
+      });
+    });
+  }
+
+  function flipCard(index) {
+    const item = state.drawn[index];
+    if (!item || item.revealed) return;
+    item.revealed = true;
+
+    const frame = el.spreadCanvas.querySelector(`.card-frame[data-pos="${index}"]`);
+    if (frame) {
+      frame.classList.add('revealed');
+    }
+
+    // Wait briefly so 3D flip plays smoothly before updating caption & below-fold reading
+    const allDone = state.drawn.every((d) => d && d.revealed);
+    setTimeout(() => {
+      if (allDone) {
+        state.phase = 'revealed';
+        saveCurrentReading();
+      }
+      renderDrawUI();
+      // Keep the just-flipped card smoothly visible without jumping the page down
+      const updated = el.spreadCanvas.querySelector(`.card-frame[data-pos="${index}"]`);
+      if (updated) updated.classList.add('revealed');
+    }, 180);
+  }
+
+  function flipAllCards() {
+    const unflipped = [];
+    state.drawn.forEach((d, idx) => {
+      if (d && !d.revealed) unflipped.push(idx);
+    });
+    if (unflipped.length === 0) return;
+
+    unflipped.forEach((idx, order) => {
+      setTimeout(() => {
+        if (!state.drawn[idx]) return;
+        state.drawn[idx].revealed = true;
+        const frame = el.spreadCanvas.querySelector(`.card-frame[data-pos="${idx}"]`);
+        if (frame) frame.classList.add('revealed');
+        if (order === unflipped.length - 1) {
+          setTimeout(() => {
+            state.phase = 'revealed';
+            saveCurrentReading();
+            renderDrawUI();
+          }, 260);
+        }
+      }, order * 110);
+    });
+  }
+
+  // ==================== Below-fold Interpretation ====================
+  function renderReadingSection() {
+    const spread = state.currentSpread;
+    if (!spread) return;
+
+    el.readingSpreadTitle.textContent = `${spread.name} · ${spread.subtitle}`;
+    const q = state.question.trim();
+    el.readingQuestionDisplay.textContent = q ? `提问：${q}` : '未填写问题 · 静默直觉抽取';
+
+    const revealed = state.drawn.filter((d) => d && d.revealed);
+    const majors = revealed.filter((d) => d.card.arcana === 'major').length;
+    const reversedCount = revealed.filter((d) => d.reversed).length;
+    const uprightCount = revealed.length - reversedCount;
+
+    const elCounts = { 火: 0, 水: 0, 风: 0, 土: 0 };
+    revealed.forEach((d) => {
+      if (elCounts[d.card.element] !== undefined) elCounts[d.card.element]++;
+    });
+    const sortedEls = Object.entries(elCounts).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+    let elementChip = '';
+    if (sortedEls.length > 0) {
+      const maxCount = sortedEls[0][1];
+      const leaders = sortedEls.filter(([, c]) => c === maxCount);
+      if (leaders.length === 1) {
+        elementChip = `<span class="stat-chip">主导元素 <strong>${leaders[0][0]}</strong> (${maxCount})</span>`;
+      } else {
+        elementChip = `<span class="stat-chip">元素均衡 <strong>${leaders.map(([k]) => k).join(' · ')}</strong></span>`;
+      }
+    }
+
+    el.readingSummaryStats.innerHTML = `
+      <span class="stat-chip">大阿卡纳 <strong>${majors}</strong> / ${revealed.length}</span>
+      <span class="stat-chip">正位 <strong>${uprightCount}</strong> · 逆位 <strong>${reversedCount}</strong></span>
+      ${elementChip}
+    `;
+
+    el.readingCardsList.innerHTML = spread.positions.map((pos) => {
+      const item = state.drawn[pos.index];
+      if (!item || !item.revealed) {
+        return `
+          <article class="reading-card-item" id="reading-pos-${pos.index}" style="opacity:0.55">
+            <div class="reading-thumb" style="background:rgba(255,255,255,0.04);display:grid;place-items:center;color:var(--text-soft);font-size:12px;">未翻开</div>
+            <div class="reading-body">
+              <div class="reading-pos-row">
+                <span class="pos-badge">${pos.index + 1}. ${escapeHtml(pos.label)}</span>
+                <span class="pos-hint">${escapeHtml(pos.hint)}</span>
+              </div>
+              <p class="reading-summary" style="color:var(--text-soft)">回到上方牌阵点击翻开此牌后，将显示对应关键词与解读。</p>
+            </div>
+          </article>
+        `;
+      }
+
+      const { card, reversed } = item;
+      const data = reversed ? card.reversed : card.upright;
+      const orientText = reversed ? '逆位' : '正位';
+      const orientCls = reversed ? 'reversed' : 'upright';
+
+      return `
+        <article class="reading-card-item" id="reading-pos-${pos.index}">
+          <div class="reading-thumb ${reversed ? 'reversed' : ''}">
+            <img src="${card.img}" alt="${escapeHtml(card.name)} ${orientText}" loading="lazy">
+          </div>
+          <div class="reading-body">
+            <div class="reading-pos-row">
+              <span class="pos-badge">${pos.index + 1}. ${escapeHtml(pos.label)}</span>
+              <span class="pos-hint">${escapeHtml(pos.hint)}</span>
+            </div>
+            <div class="reading-card-title-row">
+              <h3>${escapeHtml(card.name)}</h3>
+              <span class="orientation-pill ${orientCls}">${orientText}</span>
+              <span class="reading-card-en">${escapeHtml(card.numeral)} · ${escapeHtml(card.en)}</span>
+            </div>
+            <div class="reading-meta-line">${escapeHtml(card.suitName)} · ${escapeHtml(card.element)}元素 · ${escapeHtml(card.astro)}</div>
+            <div class="keyword-group">
+              ${data.keywords.map((kw) => `<span class="kw-chip ${reversed ? 'reversed' : ''}">${escapeHtml(kw)}</span>`).join('')}
+            </div>
+            <p class="reading-summary">${escapeHtml(data.summary)}</p>
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  function scrollToInterpretation(posIndex) {
+    if (typeof posIndex === 'number') {
+      const target = document.getElementById(`reading-pos-${posIndex}`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('highlight');
+        void target.offsetWidth;
+        target.classList.add('highlight');
+        setTimeout(() => target.classList.remove('highlight'), 1800);
+        return;
+      }
+    }
+    el.readingSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function copyReadingSummary() {
+    if (!state.currentSpread || state.drawn.length === 0) return;
+    const lines = [
+      `【韦特塔罗】${state.currentSpread.name}（${state.currentSpread.subtitle}）`,
+      `问题：${state.question.trim() || '未填写（静默抽取）'}`,
+      `时间：${formatTime(new Date().toISOString())}`,
+      ''
+    ];
+    state.currentSpread.positions.forEach((pos) => {
+      const d = state.drawn[pos.index];
+      if (!d || !d.revealed) return;
+      const orient = d.reversed ? '逆位' : '正位';
+      const info = d.reversed ? d.card.reversed : d.card.upright;
+      lines.push(`${pos.index + 1}. ${pos.label}：${d.card.name}（${orient}）`);
+      lines.push(`   关键词：${info.keywords.join(' / ')}`);
+      lines.push(`   解读：${info.summary}`);
+    });
+    const note = el.readingNoteInput.value.trim();
+    if (note) {
+      lines.push('', `随记：${note}`);
+    }
+    const text = lines.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast('已复制文字摘要')).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('已复制文字摘要');
+    } catch {
+      showToast('复制失败，请手动选中复制');
+    }
+    document.body.removeChild(ta);
+  }
+
+  // ==================== History Drawer ====================
+  function openHistoryDrawer() {
+    state.clearArmed = false;
+    el.btnClearHistory.textContent = '清空全部记录';
+    renderHistoryList();
+    el.historyBackdrop.classList.remove('hidden');
+    el.historyDrawer.classList.remove('hidden');
+  }
+
+  function closeHistoryDrawer() {
+    el.historyBackdrop.classList.add('hidden');
+    el.historyDrawer.classList.add('hidden');
+    state.clearArmed = false;
+  }
+
+  function renderHistoryList() {
+    el.historySubtitle.textContent = `共 ${state.history.length} 条记录 · 仅保存在当前浏览器`;
+    el.btnClearHistory.classList.toggle('hidden', state.history.length === 0);
+
+    if (state.history.length === 0) {
+      el.historyList.innerHTML = `<div class="history-empty">还没有抽牌记录<br>完成一次抽牌并翻开全部牌面后会自动保存在这里。</div>`;
+      return;
+    }
+
+    el.historyList.innerHTML = state.history.map((rec) => `
+      <div class="history-item" data-id="${rec.id}">
+        <div class="history-item-top">
+          <span class="history-spread">${escapeHtml(rec.spreadName)}</span>
+          <span class="history-time">${formatTime(rec.createdAt)}</span>
+        </div>
+        <div class="history-q ${rec.question ? '' : 'blank'}">
+          ${rec.question ? escapeHtml(rec.question) : '未填写问题 · 静默抽取'}
+        </div>
+        <div class="history-chips">
+          ${rec.cards.map((c) => `<span class="h-chip ${c.reversed ? 'reversed' : ''}">${escapeHtml(c.cardName)}·${c.reversed ? '逆' : '正'}</span>`).join('')}
+        </div>
+        ${rec.note ? `<div style="font-size:12px;color:var(--text-muted);border-left:2px solid var(--border);padding-left:8px;">${escapeHtml(rec.note)}</div>` : ''}
+        <div class="history-item-actions">
+          <button type="button" class="history-action-btn open-rec" data-id="${rec.id}">查看详情</button>
+          <button type="button" class="history-action-btn del del-rec" data-id="${rec.id}">删除</button>
+        </div>
+      </div>
+    `).join('');
+
+    el.historyList.querySelectorAll('.open-rec').forEach((btn) => {
+      btn.addEventListener('click', () => loadRecordIntoView(btn.dataset.id));
+    });
+    el.historyList.querySelectorAll('.del-rec').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.id;
+        state.history = state.history.filter((r) => r.id !== id);
+        if (state.activeRecordId === id) state.activeRecordId = null;
+        persistHistory();
+        renderHistoryList();
+        showToast('已删除该条记录');
+      });
+    });
+  }
+
+  function loadRecordIntoView(recordId) {
+    const rec = state.history.find((r) => r.id === recordId);
+    if (!rec) return;
+    const spread = getSpreadById(rec.spreadId);
+    if (!spread) {
+      showToast('找不到对应的牌阵配置');
+      return;
+    }
+
+    state.currentSpread = spread;
+    state.question = rec.question || '';
+    state.allowReversed = rec.allowReversed !== false;
+    state.activeRecordId = rec.id;
+    state.isViewingHistory = true;
+    state.drawn = rec.cards.map((c) => ({
+      card: getCardById(c.cardId) || DECK[0],
+      reversed: !!c.reversed,
+      revealed: true
+    }));
+    state.phase = 'revealed';
+
+    el.questionInput.value = state.question;
+    el.btnClearQuestion.classList.toggle('hidden', !state.question);
+    el.toggleReversed.checked = state.allowReversed;
+    el.readingNoteInput.value = rec.note || '';
+    el.topSpreadName.textContent = spread.name;
+    el.topSpreadCount.textContent = `${spread.count} 张 · ${spread.subtitle}`;
+
+    closeHistoryDrawer();
+    switchView('draw');
+    renderDrawUI();
+    showToast('已恢复该条历史记录');
+  }
+
+  // ==================== Event Bindings ====================
+  function bindEvents() {
+    el.filterTabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.filter = tab.dataset.category;
+        el.filterTabs.forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        renderSpreadGrid();
+      });
+    });
+
+    el.btnBackHome.addEventListener('click', () => {
+      switchView('spreads');
+    });
+
+    el.btnResetDraw.addEventListener('click', () => {
+      resetDrawState();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast('已重新洗牌');
+    });
+
+    el.questionInput.addEventListener('input', () => {
+      state.question = el.questionInput.value;
+      el.btnClearQuestion.classList.toggle('hidden', !state.question.trim());
+      renderSampleQuestions();
+      if (state.phase === 'revealed' && state.activeRecordId) {
+        const idx = state.history.findIndex((r) => r.id === state.activeRecordId);
+        if (idx >= 0) {
+          state.history[idx].question = state.question.trim();
+          persistHistory();
+          el.readingQuestionDisplay.textContent = state.question.trim()
+            ? `提问：${state.question.trim()}`
+            : '未填写问题 · 静默直觉抽取';
+        }
+      }
+    });
+
+    el.btnClearQuestion.addEventListener('click', () => {
+      state.question = '';
+      el.questionInput.value = '';
+      el.btnClearQuestion.classList.add('hidden');
+      renderSampleQuestions();
+      el.questionInput.focus();
+    });
+
+    el.toggleReversed.addEventListener('change', () => {
+      state.allowReversed = el.toggleReversed.checked;
+      showToast(state.allowReversed ? '已开启正逆位随机' : '当前仅抽正位');
+    });
+
+    el.btnQuickDraw.addEventListener('click', quickRandomDraw);
+    el.btnManualMode.addEventListener('click', startManualPick);
+    el.btnCancelManual.addEventListener('click', quickRandomDraw);
+    el.btnFlipAll.addEventListener('click', flipAllCards);
+    el.btnScrollReading.addEventListener('click', () => scrollToInterpretation());
+    el.scrollCue.addEventListener('click', () => scrollToInterpretation());
+
+    el.btnSaveNote.addEventListener('click', saveNoteOnly);
+    el.readingNoteInput.addEventListener('blur', () => {
+      if (state.activeRecordId) {
+        const idx = state.history.findIndex((r) => r.id === state.activeRecordId);
+        if (idx >= 0 && state.history[idx].note !== el.readingNoteInput.value.trim()) {
+          state.history[idx].note = el.readingNoteInput.value.trim();
+          persistHistory();
+          el.noteSavedHint.textContent = '已自动保存 ✓';
+          setTimeout(() => { el.noteSavedHint.textContent = '自动同步到本地记录'; }, 1800);
+        }
+      }
+    });
+    el.btnCopySummary.addEventListener('click', copyReadingSummary);
+    el.btnDrawAgainBottom.addEventListener('click', () => {
+      resetDrawState();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    el.btnOpenHistory.addEventListener('click', openHistoryDrawer);
+    el.btnCloseHistory.addEventListener('click', closeHistoryDrawer);
+    el.historyBackdrop.addEventListener('click', closeHistoryDrawer);
+
+    el.btnClearHistory.addEventListener('click', () => {
+      if (!state.clearArmed) {
+        state.clearArmed = true;
+        el.btnClearHistory.textContent = '再次点击确认清空';
+        setTimeout(() => {
+          if (state.clearArmed) {
+            state.clearArmed = false;
+            el.btnClearHistory.textContent = '清空全部记录';
+          }
+        }, 3500);
+        return;
+      }
+      state.history = [];
+      state.activeRecordId = null;
+      state.clearArmed = false;
+      el.btnClearHistory.textContent = '清空全部记录';
+      persistHistory();
+      renderHistoryList();
+      showToast('已清空全部本地记录');
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !el.historyDrawer.classList.contains('hidden')) {
+        closeHistoryDrawer();
+      }
+    });
+  }
+
+  // ==================== Init ====================
+  function init() {
+    loadHistory();
+    renderSpreadGrid();
+    bindEvents();
+  }
+
+  init();
+})();

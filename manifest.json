@@ -1,0 +1,17 @@
+{
+  "name": "韦特塔罗 · 静思占卜",
+  "short_name": "韦特塔罗",
+  "description": "使用经典 1909 韦特塔罗全套 78 张牌面的随机抽牌与热门牌阵工具，支持正逆位、基础解读与本地记录。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0d1018",
+  "theme_color": "#0d1018",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='24' fill='%230d1018'/%3E%3Crect x='24' y='16' width='80' height='96' rx='10' fill='none' stroke='%23d4af6a' stroke-width='4'/%3E%3Ccircle cx='64' cy='64' r='22' fill='none' stroke='%23d4af6a' stroke-width='3'/%3E%3Cpath d='M64 34 L69 59 L94 64 L69 69 L64 94 L59 69 L34 64 L59 59 Z' fill='%23d4af6a'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml"
+    }
+  ]
+}
