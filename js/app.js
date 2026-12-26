@@ -82,6 +82,7 @@
 
     questionInput: document.getElementById('questionInput'),
     btnClearQuestion: document.getElementById('btnClearQuestion'),
+    btnSaveQuestion: document.getElementById('btnSaveQuestion'),
     toggleReversed: document.getElementById('toggleReversed'),
     sampleQuestions: document.getElementById('sampleQuestions'),
 
@@ -365,7 +366,7 @@
 
   function renderSampleQuestions() {
     const samples = (state.currentSpread && state.currentSpread.sampleQuestions) || [];
-    const show = samples.length > 0 && state.phase === 'idle' && !state.question.trim();
+    const show = samples.length > 0 && state.phase === 'idle' && !el.questionInput.value.trim();
     el.sampleQuestions.classList.toggle('hidden', !show);
     if (!show) return;
     el.sampleQuestions.innerHTML = `<span style="font-size:12px;color:var(--text-soft)">示例：</span>` +
@@ -376,6 +377,8 @@
         el.questionInput.value = state.question;
         el.btnClearQuestion.classList.remove('hidden');
         el.sampleQuestions.classList.add('hidden');
+        updateQuestionBtnState();
+        showToast('已填入并待绑定下次抽牌');
       });
     });
   }
@@ -551,6 +554,7 @@
 
     renderSpreadCanvas();
     renderSampleQuestions();
+    updateQuestionBtnState();
     if (revealedCount > 0) {
       renderReadingSection();
     }
@@ -1007,6 +1011,60 @@
     showToast('已恢复该条历史记录');
   }
 
+  // ==================== Question Explicit Save ====================
+  function updateQuestionBtnState() {
+    const draft = el.questionInput.value.trim();
+    const saved = (state.question || '').trim();
+    const isDirty = draft !== saved;
+    const hasCurrentRecord = Boolean(state.activeRecordId);
+
+    el.btnClearQuestion.classList.toggle('hidden', el.questionInput.value.length === 0);
+
+    if (!draft && !saved) {
+      el.btnSaveQuestion.classList.add('hidden');
+      return;
+    }
+
+    el.btnSaveQuestion.classList.remove('hidden');
+    el.btnSaveQuestion.classList.remove('saved-current', 'saved-next');
+
+    if (isDirty) {
+      el.btnSaveQuestion.textContent = '保存';
+      el.btnSaveQuestion.title = hasCurrentRecord ? '保存到当前本次抽牌记录' : '保存问题并绑定下次抽牌';
+    } else if (hasCurrentRecord && saved) {
+      el.btnSaveQuestion.textContent = '已存本次 ✓';
+      el.btnSaveQuestion.classList.add('saved-current');
+      el.btnSaveQuestion.title = '已保存到当前这次抽牌记录';
+    } else if (saved) {
+      el.btnSaveQuestion.textContent = '待绑下次 ✓';
+      el.btnSaveQuestion.classList.add('saved-next');
+      el.btnSaveQuestion.title = '将在下一次抽牌翻开后一并保存';
+    } else {
+      el.btnSaveQuestion.classList.add('hidden');
+    }
+  }
+
+  function commitQuestionSave() {
+    const draft = el.questionInput.value.trim();
+    state.question = draft;
+    el.questionInput.value = draft;
+    el.questionInput.blur();
+
+    if (state.activeRecordId) {
+      const idx = state.history.findIndex((r) => r.id === state.activeRecordId);
+      if (idx >= 0) {
+        state.history[idx].question = draft;
+        persistHistory();
+      }
+      el.readingQuestionDisplay.textContent = draft ? `提问：${draft}` : '未填写问题 · 静默直觉抽取';
+      showToast(draft ? '已保存到本次抽牌记录' : '已清空本次记录中的问题');
+    } else {
+      showToast(draft ? '已保存，将绑定下次抽牌' : '已清空问题');
+    }
+    renderSampleQuestions();
+    updateQuestionBtnState();
+  }
+
   // ==================== Event Bindings ====================
   function bindEvents() {
     el.filterTabs.forEach((tab) => {
@@ -1032,26 +1090,26 @@
     });
 
     el.questionInput.addEventListener('input', () => {
-      state.question = el.questionInput.value;
-      el.btnClearQuestion.classList.toggle('hidden', !state.question.trim());
       renderSampleQuestions();
-      if (state.phase === 'revealed' && state.activeRecordId) {
-        const idx = state.history.findIndex((r) => r.id === state.activeRecordId);
-        if (idx >= 0) {
-          state.history[idx].question = state.question.trim();
-          persistHistory();
-          el.readingQuestionDisplay.textContent = state.question.trim()
-            ? `提问：${state.question.trim()}`
-            : '未填写问题 · 静默直觉抽取';
-        }
+      updateQuestionBtnState();
+    });
+
+    el.questionInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitQuestionSave();
       }
     });
 
+    el.btnSaveQuestion.addEventListener('click', commitQuestionSave);
+
     el.btnClearQuestion.addEventListener('click', () => {
-      state.question = '';
       el.questionInput.value = '';
-      el.btnClearQuestion.classList.add('hidden');
+      if (!state.activeRecordId) {
+        state.question = '';
+      }
       renderSampleQuestions();
+      updateQuestionBtnState();
       el.questionInput.focus();
     });
 

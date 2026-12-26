@@ -195,12 +195,16 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 44vw;
+  max-width: 42vw;
 }
 
 .header-spread-sub {
   font-size: 11px;
   color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 42vw;
 }
 
 .icon-btn {
@@ -214,6 +218,8 @@ button {
   color: var(--text);
   background: rgba(255, 245, 224, 0.05);
   border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
 }
 
@@ -658,7 +664,7 @@ button {
 .intent-input-wrap input {
   width: 100%;
   height: 42px;
-  padding: 0 36px 0 38px;
+  padding: 0 112px 0 38px;
   border-radius: 999px;
   background: rgba(20, 25, 38, 0.9);
   border: 1px solid var(--border);
@@ -677,9 +683,15 @@ button {
   box-shadow: 0 0 0 3px rgba(216, 181, 112, 0.14);
 }
 
-.clear-input-btn {
+.intent-actions {
   position: absolute;
-  right: 10px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.clear-input-btn {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -687,11 +699,48 @@ button {
   place-items: center;
   font-size: 16px;
   color: var(--text-soft);
+  flex-shrink: 0;
 }
 
 .clear-input-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
+}
+
+.save-question-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #e2c27e 0%, #c69d52 100%);
+  color: #17130c;
+  border: 1px solid rgba(240, 215, 156, 0.6);
+  transition: transform 0.14s ease, filter 0.16s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.save-question-btn:hover {
+  filter: brightness(1.06);
+}
+
+.save-question-btn:active {
+  transform: scale(0.95);
+}
+
+.save-question-btn.saved-current {
+  background: rgba(126, 194, 166, 0.16);
+  color: #a6e3c8;
+  border-color: rgba(126, 194, 166, 0.42);
+  font-weight: 500;
+}
+
+.save-question-btn.saved-next {
+  background: var(--gold-dim);
+  color: var(--gold-bright);
+  border-color: rgba(216, 181, 112, 0.36);
+  font-weight: 500;
 }
 
 /* 逆位开关 */
@@ -1917,16 +1966,16 @@ button {
 .toast {
   position: fixed;
   left: 50%;
-  top: calc(var(--header-h) + 12px + env(safe-area-inset-top));
-  transform: translateX(-50%) translateY(-12px);
+  top: calc(10px + env(safe-area-inset-top));
+  transform: translateX(-50%) translateY(-14px);
   z-index: 90;
   padding: 9px 18px;
   border-radius: 999px;
   background: rgba(20, 26, 40, 0.96);
-  border: 1px solid rgba(216, 181, 112, 0.5);
+  border: 1px solid rgba(216, 181, 112, 0.52);
   color: var(--gold-bright);
   font-size: 13px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.22s ease, transform 0.22s ease;
