@@ -85,6 +85,7 @@
     btnClearQuestion: document.getElementById('btnClearQuestion'),
     btnSaveQuestion: document.getElementById('btnSaveQuestion'),
     toggleReversed: document.getElementById('toggleReversed'),
+    modeIndicator: document.getElementById('modeIndicator'),
     sampleQuestions: document.getElementById('sampleQuestions'),
 
     drawStatusText: document.getElementById('drawStatusText'),
@@ -353,6 +354,13 @@
     switchView('draw');
   }
 
+  function syncReversedUI() {
+    el.toggleReversed.checked = state.allowReversed;
+    if (el.modeIndicator) {
+      el.modeIndicator.textContent = state.allowReversed ? '正逆位' : '仅正位';
+    }
+  }
+
   function loadReversedPref() {
     try {
       const raw = localStorage.getItem(PREF_REVERSED_KEY);
@@ -360,7 +368,7 @@
         state.allowReversed = raw === 'true';
       }
     } catch { /* ignore storage errors */ }
-    el.toggleReversed.checked = state.allowReversed;
+    syncReversedUI();
   }
 
   function saveReversedPref(val) {
@@ -368,6 +376,7 @@
     try {
       localStorage.setItem(PREF_REVERSED_KEY, String(state.allowReversed));
     } catch { /* ignore storage errors */ }
+    syncReversedUI();
   }
 
   function resetDrawState() {
@@ -1009,7 +1018,6 @@
 
     state.currentSpread = spread;
     state.question = rec.question || '';
-    state.allowReversed = rec.allowReversed !== false;
     state.activeRecordId = rec.id;
     state.isViewingHistory = true;
     state.drawn = rec.cards.map((c) => ({
@@ -1021,7 +1029,6 @@
 
     el.questionInput.value = state.question;
     el.btnClearQuestion.classList.toggle('hidden', !state.question);
-    el.toggleReversed.checked = state.allowReversed;
     el.readingNoteInput.value = rec.note || '';
     el.topSpreadName.textContent = spread.name;
     el.topSpreadCount.textContent = `${spread.count} 张 · ${spread.subtitle}`;
@@ -1136,7 +1143,13 @@
 
     el.toggleReversed.addEventListener('change', () => {
       saveReversedPref(el.toggleReversed.checked);
-      showToast(state.allowReversed ? '已开启正逆位随机（已记住）' : '当前仅抽正位（已记住）');
+      showToast(state.allowReversed ? '全局已设为：包含正逆位' : '全局已设为：仅抽正位');
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === PREF_REVERSED_KEY) {
+        loadReversedPref();
+      }
     });
 
     el.btnQuickDraw.addEventListener('click', quickRandomDraw);
