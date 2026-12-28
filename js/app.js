@@ -237,6 +237,7 @@
       showToast('已自动保存到本地记录');
     }
     persistHistory();
+    if (window.PaipanCloudAuth) window.PaipanCloudAuth.syncRecord(record);
   }
 
   function saveNoteOnly() {
@@ -248,6 +249,7 @@
     if (idx >= 0) {
       state.history[idx].note = el.readingNoteInput.value.trim();
       persistHistory();
+      if (window.PaipanCloudAuth) window.PaipanCloudAuth.syncRecord(state.history[idx]);
       el.noteSavedHint.textContent = '笔记已保存 ✓';
       showToast('随记已保存到本地');
       setTimeout(() => {
@@ -1001,6 +1003,7 @@
         state.history = state.history.filter((r) => r.id !== id);
         if (state.activeRecordId === id) state.activeRecordId = null;
         persistHistory();
+        if (window.PaipanCloudAuth) window.PaipanCloudAuth.deleteRecord(id);
         renderHistoryList();
         showToast('已删除该条记录');
       });
@@ -1198,8 +1201,9 @@
       state.clearArmed = false;
       el.btnClearHistory.textContent = '清空全部记录';
       persistHistory();
+      if (window.PaipanCloudAuth) window.PaipanCloudAuth.clearAll();
       renderHistoryList();
-      showToast('已清空全部本地记录');
+      showToast('已清空全部记录');
     });
 
     el.btnCloseLightbox.addEventListener('click', closeLightbox);
@@ -1251,6 +1255,15 @@
     loadHistory();
     renderSpreadGrid();
     bindEvents();
+    if (window.PaipanCloudAuth) {
+      window.PaipanCloudAuth.init({
+        appType: 'tarot',
+        getHistory: () => state.history,
+        setHistory: (arr) => { state.history = arr; persistHistory(); },
+        onSync: () => { if (!el.historyDrawer.classList.contains('hidden')) renderHistoryList(); },
+        onToast: showToast
+      });
+    }
   }
 
   init();
